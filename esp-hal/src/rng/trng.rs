@@ -12,7 +12,7 @@ use crate::peripherals::{ADC1, RNG};
 #[instability::unstable]
 pub struct TrngSource<'d> {
     _rng: RNG<'d>,
-    _adc: ADC1<'d>,
+    _adc: Option<ADC1<'d>>,
 }
 
 impl<'d> TrngSource<'d> {
@@ -22,7 +22,25 @@ impl<'d> TrngSource<'d> {
     pub fn new(_rng: RNG<'d>, _adc: ADC1<'d>) -> Self {
         crate::soc::trng::ensure_randomness();
         unsafe { Self::increase_entropy_source_counter() }
-        Self { _rng, _adc }
+        Self {
+            _rng,
+            _adc: Some(_adc),
+        }
+    }
+
+    /// Enables the TRNG without claiming an ADC, so `ADC1` stays free.
+    ///
+    /// The ESP32-S31's TRNG samples its own noise sources: ESP-IDF's
+    /// `bootloader_random_enable` on this chip is `trng_ll_enable` alone and
+    /// configures no SAR ADC, see
+    /// <https://github.com/espressif/esp-idf/blob/8d7d8aef588/components/bootloader_support/src/bootloader_random_esp32s31.c#L10-L13>.
+    /// [`Self::new`] does the same here, so the ADC it takes is never touched.
+    #[cfg(esp32s31)]
+    #[instability::unstable]
+    pub fn new_without_adc(_rng: RNG<'d>) -> Self {
+        crate::soc::trng::ensure_randomness();
+        unsafe { Self::increase_entropy_source_counter() }
+        Self { _rng, _adc: None }
     }
 
     /// Increases the internal entropy source counter.
