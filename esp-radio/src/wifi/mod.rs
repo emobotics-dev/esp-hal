@@ -50,6 +50,7 @@
 
 use alloc::{borrow::ToOwned, collections::vec_deque::VecDeque, str, vec::Vec};
 use core::{
+    cell::UnsafeCell,
     fmt::{Debug, Write},
     marker::PhantomData,
     mem::MaybeUninit,
@@ -1459,6 +1460,18 @@ mod private {
     }
 }
 
+/// The frame an interface's [`WifiTxToken`] is built in: static, so a transmit's
+/// caller does not carry an MTU-sized buffer on its stack.
+struct TxBuffer(UnsafeCell<[u8; MTU]>);
+
+// SAFETY: only reached through a `WifiTxToken`, which mutably borrows the one
+// `Interface` of its mode, so one token at a time uses a buffer.
+unsafe impl Sync for TxBuffer {}
+
+static TX_BUFFER_STA: TxBuffer = TxBuffer(UnsafeCell::new([0; MTU]));
+#[cfg(wifi_softap_support)]
+static TX_BUFFER_AP: TxBuffer = TxBuffer(UnsafeCell::new([0; MTU]));
+
 /// Wi-Fi interface mode.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
@@ -1511,7 +1524,16 @@ impl InterfaceType {
         WIFI_TX_INFLIGHT.fetch_add(1, Ordering::SeqCst);
     }
 
-    fn tx_token(&self) -> Option<WifiTxToken> {
+    fn tx_buffer(&self) -> &'static TxBuffer {
+        match self {
+            InterfaceType::Station => &TX_BUFFER_STA,
+            #[cfg(wifi_softap_support)]
+            InterfaceType::AccessPoint => &TX_BUFFER_AP,
+        }
+    }
+
+    /// A token for the `Interface` of this mode, borrowed for `'a` by the caller.
+    fn tx_token<'a>(&self) -> Option<WifiTxToken<'a>> {
         if !self.can_send() {
             // TODO: perhaps we can use a counting semaphore with a short blocking timeout
             crate::preempt::yield_task();
@@ -1520,14 +1542,17 @@ impl InterfaceType {
         if self.can_send() {
             // even checking for !Uninitialized would be enough to not crash
             if self.link_state() == LinkState::Up {
-                return Some(WifiTxToken { mode: *self });
+                return Some(WifiTxToken {
+                    mode: *self,
+                    _interface: PhantomData,
+                });
             }
         }
 
         None
     }
 
-    fn rx_token(&self) -> Option<(WifiRxToken, WifiTxToken)> {
+    fn rx_token<'a>(&self) -> Option<(WifiRxToken, WifiTxToken<'a>)> {
         let is_empty = self.data_queue_rx().with(|q| q.is_empty());
         if is_empty || !self.can_send() {
             // TODO: use an OS queue with a short timeout
@@ -1690,13 +1715,13 @@ impl Interface {
 
     #[doc(hidden)]
     /// Receives data from the Wi-Fi device.
-    pub fn receive(&mut self) -> Option<(WifiRxToken, WifiTxToken)> {
+    pub fn receive(&mut self) -> Option<(WifiRxToken, WifiTxToken<'_>)> {
         self.mode.rx_token()
     }
 
     #[doc(hidden)]
     /// Transmits data through the Wi-Fi device.
-    pub fn transmit(&mut self) -> Option<WifiTxToken> {
+    pub fn transmit(&mut self) -> Option<WifiTxToken<'_>> {
         self.mode.tx_token()
     }
 }
@@ -2075,11 +2100,14 @@ impl WifiRxToken {
 /// This token is deliberately hidden to avoid polluting the crate namespace with these typically
 /// advanced usage types. We can't make them private, as they're used in various built-in network
 /// stack impls. Once we are ready to stabilize these, we can remove the doc hidden cfg.
-pub struct WifiTxToken {
+pub struct WifiTxToken<'a> {
     mode: InterfaceType,
+    /// The `Interface` that gave the token, borrowed: one token per mode at a
+    /// time, the condition for its static TX buffer.
+    _interface: PhantomData<&'a mut Interface>,
 }
 
-impl WifiTxToken {
+impl WifiTxToken<'_> {
     /// Consumes the TX token and applies the callback function to the received
     /// data buffer.
     pub fn consume_token<R, F>(self, len: usize, f: F) -> R
@@ -2088,8 +2116,12 @@ impl WifiTxToken {
     {
         self.mode.increase_in_flight_counter();
 
-        let mut buffer: [u8; MTU] = [0u8; MTU];
+        // SAFETY: this token mutably borrows the only `Interface` of its mode,
+        // so no other token uses the mode's buffer while this one does.
+        let buffer = unsafe { &mut *self.mode.tx_buffer().0.get() };
         let buffer = &mut buffer[..len];
+        // As the stack buffer was: no byte of the previous frame shows in this one.
+        buffer.fill(0);
 
         let res = f(buffer);
 
@@ -2182,7 +2214,7 @@ pub(crate) mod embassy_02 {
         }
     }
 
-    impl TxToken for WifiTxToken {
+    impl TxToken for WifiTxToken<'_> {
         fn consume<R, F>(self, len: usize, f: F) -> R
         where
             F: FnOnce(&mut [u8]) -> R,
@@ -2197,7 +2229,7 @@ pub(crate) mod embassy_02 {
         where
             Self: 'a;
         type TxToken<'a>
-            = WifiTxToken
+            = WifiTxToken<'a>
         where
             Self: 'a;
 
@@ -3704,7 +3736,9 @@ ignored."
         };
 
         if let Some(bssid) = config.bssid {
-            esp_wifi_result!(unsafe { esp_wifi_set_mac(wifi_interface_t_WIFI_IF_AP, bssid.as_ptr()) })?;
+            esp_wifi_result!(unsafe {
+                esp_wifi_set_mac(wifi_interface_t_WIFI_IF_AP, bssid.as_ptr())
+            })?;
         }
 
         unsafe {
