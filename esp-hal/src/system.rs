@@ -336,6 +336,8 @@ pub fn software_reset() -> ! {
     crate::stack_monitor::disarm_all();
     #[cfg(any(esp32h4, esp32p4, esp32s31))]
     crate::soc::cpu_control::pre_system_reset();
+    #[cfg(esp32s3)]
+    crate::soc::clocks::restore_reset_default_cpu_clock();
     crate::rom::software_reset()
 }
 

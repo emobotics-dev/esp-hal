@@ -597,29 +597,51 @@ fn ensure_voltage_minimal() {
     let pd_slave = cpu_freq / 80_000_000;
 
     if cpu_freq < 240_000_000 {
-        let mut rtc_dbias_pvt_non_240m = 27;
-        let mut dig_dbias_pvt_non_240m = 27;
-
-        if pvt_supported() {
-            let dig_dbias = dig_dbias_v1();
-            if dig_dbias != 0 {
-                let dig1v3_dbias = dig1v3_dbias_v1();
-
-                dig_dbias_pvt_non_240m = dig1v3_dbias.min(dig_dbias + 2);
-                rtc_dbias_pvt_non_240m = rtc_dbias_v1(dig_dbias_pvt_non_240m);
-            }
-        }
-
-        regi2c::I2C_DIG_REG_EXT_RTC_DREG.write_field(rtc_dbias_pvt_non_240m);
-        regi2c::I2C_DIG_REG_EXT_DIG_DREG.write_field(dig_dbias_pvt_non_240m);
-
-        ets_delay_us(40);
+        write_non_240m_dbias();
     }
 
     LPWR::regs()
         .date()
         .modify(|_, w| unsafe { w.ldo_slave().bits(0x7 >> pd_slave) });
 }
+
+fn write_non_240m_dbias() {
+    let mut rtc_dbias_pvt_non_240m = 27;
+    let mut dig_dbias_pvt_non_240m = 27;
+
+    if pvt_supported() {
+        let dig_dbias = dig_dbias_v1();
+        if dig_dbias != 0 {
+            let dig1v3_dbias = dig1v3_dbias_v1();
+
+            dig_dbias_pvt_non_240m = dig1v3_dbias.min(dig_dbias + 2);
+            rtc_dbias_pvt_non_240m = rtc_dbias_v1(dig_dbias_pvt_non_240m);
+        }
+    }
+
+    regi2c::I2C_DIG_REG_EXT_RTC_DREG.write_field(rtc_dbias_pvt_non_240m);
+    regi2c::I2C_DIG_REG_EXT_DIG_DREG.write_field(dig_dbias_pvt_non_240m);
+
+    ets_delay_us(40);
+}
+
+/// Puts the CPU clock, core voltage and LDO slaves back to what a hard reset leaves, as
+/// IDF's `esp_restart_noos` does: the RTC domain keeps them through a software reset, and
+/// a debugger's flash loader run after it fails with the 240 MHz LDO slave mask left behind.
+pub(crate) fn restore_reset_default_cpu_clock() {
+    SYSTEM::regs().sysclk_conf().modify(|_, w| unsafe {
+        w.pre_div_cnt().bits(0);
+        w.soc_clk_sel().bits(0)
+    });
+    ets_update_cpu_frequency_rom(XTAL_MHZ);
+    write_non_240m_dbias();
+    LPWR::regs()
+        .date()
+        .modify(|_, w| unsafe { w.ldo_slave().bits(0x7) });
+}
+
+/// The only crystal [`ClockConfig::configure`] supports.
+const XTAL_MHZ: u32 = 40;
 
 // PLL_D2
 
