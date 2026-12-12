@@ -1,10 +1,11 @@
-use enumset::EnumSet;
-
 use core::sync::atomic::Ordering;
+
+use enumset::EnumSet;
 
 use super::{
     super::{DataMode, SpiInterrupt},
-    Driver, MISO_DELAY_NONE,
+    Driver,
+    MISO_DELAY_NONE,
 };
 use crate::{
     RegisterToggle,
@@ -178,8 +179,16 @@ pub(super) fn prepare_half_duplex(driver: &Driver, is_write: bool, dummy: u8) ->
 
         if !is_write {
             // Values are set up in apply_config.
-            let raw = driver.state.esp32_hack.timing_miso_delay.load(Ordering::Relaxed);
-            let timing_miso_delay = if raw == MISO_DELAY_NONE { None } else { Some(raw as u8) };
+            let raw = driver
+                .state
+                .esp32_hack
+                .timing_miso_delay
+                .load(Ordering::Relaxed);
+            let timing_miso_delay = if raw == MISO_DELAY_NONE {
+                None
+            } else {
+                Some(raw as u8)
+            };
             let extra_dummy = driver.state.esp32_hack.extra_dummy.load(Ordering::Relaxed);
             dummy += extra_dummy;
 
