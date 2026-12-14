@@ -2148,8 +2148,6 @@ pub(crate) fn esp_wifi_send_data(interface: wifi_interface_t, data: &mut [u8]) {
             || (interface == wifi_interface_t_WIFI_IF_AP
                 && !matches!(access_point_state(), WifiAccessPointState::Started))
         {
-            // The token counted this frame in flight; no completion will release it.
-            decrement_inflight_counter();
             return;
         }
 
