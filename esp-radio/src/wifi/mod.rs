@@ -112,6 +112,7 @@ unstable_module!(
     #[cfg(feature = "sniffer")]
     #[cfg_attr(docsrs, doc(cfg(feature = "sniffer")))]
     pub mod sniffer;
+    pub mod tx_stats;
 );
 
 pub mod scan;
@@ -1350,9 +1351,10 @@ unsafe extern "C" fn esp_wifi_tx_done_cb(
     _ifidx: u8,
     _data: *mut u8,
     _data_len: *mut u16,
-    _tx_status: bool,
+    tx_status: bool,
 ) {
     trace!("esp_wifi_tx_done_cb");
+    tx_stats::completed(tx_status);
 
     decrement_inflight_counter();
 
@@ -1534,6 +1536,7 @@ impl InterfaceType {
 
     /// A token for the `Interface` of this mode, borrowed for `'a` by the caller.
     fn tx_token<'a>(&self) -> Option<WifiTxToken<'a>> {
+        tx_stats::slot_wanted(self.can_send());
         if !self.can_send() {
             // TODO: perhaps we can use a counting semaphore with a short blocking timeout
             crate::preempt::yield_task();
@@ -2156,10 +2159,12 @@ pub(crate) fn esp_wifi_send_data(interface: wifi_interface_t, data: &mut [u8]) {
         let len = data.len() as u16;
         let ptr = data.as_mut_ptr().cast();
 
+        tx_stats::handing_over();
         let res = unsafe { esp_wifi_internal_tx(interface, ptr, len) };
 
         if res != include::ESP_OK as i32 {
             warn!("esp_wifi_internal_tx returned error: {}", res);
+            tx_stats::refused();
             decrement_inflight_counter();
         }
     })
