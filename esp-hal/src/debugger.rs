@@ -14,6 +14,23 @@ pub fn debugger_connected() -> bool {
     }
 }
 
+/// The bytes of a stack's guard value, and what its watchpoint covers.
+const STACK_GUARD_SIZE: usize = size_of::<u32>();
+
+/// Where a stack's guard value ends, in bytes above the stack's bottom, at the configured
+/// `stack-guard-offset`. A store from here up does not hit the watchpoint.
+pub const STACK_GUARD_END: usize =
+    esp_config::esp_config_int!(usize, "ESP_HAL_CONFIG_STACK_GUARD_OFFSET") + STACK_GUARD_SIZE;
+
+/// DBREAKC for stores to the `SIZE` bytes at DBREAKA. A set mask bit is an address bit compared.
+#[cfg(xtensa)]
+const fn watch_stores<const SIZE: usize>() -> u32 {
+    const MASK: u32 = 0x3F;
+    const STORE: u32 = 1 << 31;
+    const { assert!(SIZE.is_power_of_two() && SIZE <= 64) };
+    STORE | ((MASK << SIZE.trailing_zeros()) & MASK)
+}
+
 /// Sets a word-sized data breakpoint at the given address.
 /// No breakpoint will be set when a debugger is currently attached if
 /// the `stack_guard_monitoring_with_debugger_connected` option is false.
@@ -23,15 +40,14 @@ pub fn debugger_connected() -> bool {
 /// # Safety
 /// The address must be word aligned.
 pub unsafe fn set_stack_watchpoint(addr: usize) {
-    assert!(addr.is_multiple_of(4));
+    assert!(addr.is_multiple_of(STACK_GUARD_SIZE));
 
     if cfg!(stack_guard_monitoring_with_debugger_connected)
         || !crate::debugger::debugger_connected()
     {
         cfg_select! {
             xtensa => {
-                let addr = addr & !0b11;
-                let dbreakc = 0b1111100 | (1 << 31); // bit 31 = STORE
+                let dbreakc = const { watch_stores::<STACK_GUARD_SIZE>() };
 
                 unsafe {
                     core::arch::asm!(
@@ -45,7 +61,7 @@ pub unsafe fn set_stack_watchpoint(addr: usize) {
                 }
             }
             _ => unsafe {
-                set_watchpoint(0, addr, 4);
+                set_watchpoint(0, addr, STACK_GUARD_SIZE);
             },
         }
     }
