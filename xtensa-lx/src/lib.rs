@@ -13,6 +13,7 @@ pub mod timer;
 mod macros;
 
 const DCR_ENABLEOCD: u32 = 0x01;
+const DCR_RUNSTALLINEN: u32 = 1 << 21;
 const XDM_OCD_DCR_SET: u32 = 0x10200C;
 
 /// Move the vector base
@@ -99,6 +100,16 @@ pub fn is_debugger_attached() -> bool {
     let mut x: u32;
     unsafe { asm!("rer {0}, {1}", out(reg) x, in(reg) XDM_OCD_DCR_SET, options(nostack)) };
     (x & DCR_ENABLEOCD) != 0
+}
+
+/// Let the chip stall the current core, as it can after power-on.
+///
+/// A debugger turns the core's RunStall input off as it attaches, and can leave it off.
+#[inline(always)]
+pub fn enable_run_stall() {
+    unsafe {
+        asm!("wer {0}, {1}", in(reg) DCR_RUNSTALLINEN, in(reg) XDM_OCD_DCR_SET, options(nostack))
+    };
 }
 
 /// Insert debug breakpoint

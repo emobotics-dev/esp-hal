@@ -339,6 +339,8 @@ where
     xtensa_lx::timer::set_ccompare1(0);
     xtensa_lx::timer::set_ccompare2(0);
 
+    xtensa_lx::enable_run_stall();
+
     unsafe extern "C" {
         static mut _init_start: u32;
     }
