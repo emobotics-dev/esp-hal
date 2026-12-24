@@ -146,6 +146,15 @@ pub(crate) fn triggers_enabled_on_mret() -> bool {
     Tcontrol(tcontrol).mpte()
 }
 
+/// Enables the triggers in a trap handler, which a trap disables: sets `tcontrol.mte`.
+#[cfg(interrupt_controller = "clic")]
+#[inline(always)]
+pub(crate) unsafe fn enable_triggers() {
+    let mut tcontrol = Tcontrol::default();
+    tcontrol.set_mte(true);
+    unsafe { core::arch::asm!("csrs 0x7a5, {}", in(reg) tcontrol.0) };
+}
+
 /// Makes `mret` enable the triggers: sets `tcontrol.mpte`.
 #[cfg(interrupt_controller = "clic")]
 #[inline(always)]
