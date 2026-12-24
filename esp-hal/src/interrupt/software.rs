@@ -110,8 +110,9 @@ impl<'d, const NUM: u8> SoftwareInterrupt<'d, NUM> {
             _ => {
                 crate::interrupt::free(|| {
                     reg.write(|w| w.cpu_intr().set_bit());
-                    // Wait for the interrupt to actually take effect.
-                    while !self.is_pending() {}
+                    // Wait for the interrupt to actually take effect. The other core may have
+                    // taken and reset it already.
+                    while !self.is_pending() && reg.read().cpu_intr().bit_is_set() {}
                 });
             }
         }
