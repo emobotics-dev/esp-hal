@@ -335,7 +335,8 @@ extern "C" fn on_spill() {
         return;
     }
     let m = monitor(cpu);
-    let pc = regs.sp_pc().read().bits();
+    // Where this interrupt was taken: `sp_pc` reads 0 on the S31.
+    let pc = riscv::register::mepc::read() as u32;
     let min = regs.sp_min().read().bits();
     let max = regs.sp_max().read().bits();
     let below = raw.sp_spill_min_raw().bit();
