@@ -90,6 +90,38 @@ mod timers_executors {
         );
     }
 
+    /// Arms a wait at every moment around the expiry of a dropped one: the old expiry must not
+    /// end the new wait.
+    pub async fn run_rearm_at_dropped_expiry_test<'d>(
+        timer: impl esp_hal::timer::Timer + Into<AnyTimer<'d>>,
+    ) {
+        const DROPPED_US: u32 = 100;
+        const WAIT_US: u32 = 50;
+        // Turns of a delay loop of a few cycles; the race is some 24 cycles wide.
+        const STEPS: u32 = 1_000;
+
+        let mut timer = OneShotTimer::new(timer).into_async();
+        let mut early = 0;
+        for step in 0..STEPS {
+            let armed = time::Instant::now();
+            {
+                let mut dropped = core::pin::pin!(timer.delay_micros_async(DROPPED_US));
+                assert!(embassy_futures::poll_once(dropped.as_mut()).is_pending());
+            }
+            while armed.elapsed() < time::Duration::from_micros(DROPPED_US as u64 - 5) {}
+            for i in 0..step {
+                core::hint::black_box(i);
+            }
+
+            let rearmed = time::Instant::now();
+            timer.delay_micros_async(WAIT_US).await;
+            if rearmed.elapsed() < time::Duration::from_micros(WAIT_US as u64) {
+                early += 1;
+            }
+        }
+        assert_eq!(early, 0, "{} of {} waits ended early", early, STEPS);
+    }
+
     fn set_up_embassy_with_timg0(peripherals: Peripherals) {
         let timg0 = TimerGroup::new(peripherals.TIMG0);
         esp_rtos::start(timg0.timer0);
@@ -149,6 +181,19 @@ mod timers_executors {
         let mut systimer = SystemTimer::new(peripherals.SYSTIMER);
         run_test_periodic_timer(systimer.alarm0.reborrow());
         run_test_oneshot_timer(systimer.alarm0.reborrow());
+    }
+
+    #[test]
+    async fn test_rearm_at_dropped_expiry_timg(peripherals: Peripherals) {
+        let timg0 = TimerGroup::new(peripherals.TIMG0);
+        run_rearm_at_dropped_expiry_test(timg0.timer0).await;
+    }
+
+    #[test]
+    #[cfg(not(feature = "esp32"))]
+    async fn test_rearm_at_dropped_expiry_systimer(peripherals: Peripherals) {
+        let systimer = SystemTimer::new(peripherals.SYSTIMER);
+        run_rearm_at_dropped_expiry_test(systimer.alarm0).await;
     }
 
     #[test]

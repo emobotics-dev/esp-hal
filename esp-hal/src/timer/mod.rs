@@ -280,11 +280,12 @@ where
             self.inner.stop();
         }
 
-        self.inner.clear_interrupt();
         self.inner.reset();
 
         self.inner.enable_auto_reload(false);
         self.inner.load_value(timeout)?;
+        // Only now: until the new value is loaded, the old alarm can still set the flag.
+        self.inner.clear_interrupt();
         self.inner.start();
 
         Ok(())
@@ -398,11 +399,12 @@ where
             self.inner.stop();
         }
 
-        self.inner.clear_interrupt();
         self.inner.reset();
 
         self.inner.enable_auto_reload(true);
         self.inner.load_value(period)?;
+        // Only now: until the new value is loaded, the old alarm can still set the flag.
+        self.inner.clear_interrupt();
         self.inner.start();
 
         Ok(())
